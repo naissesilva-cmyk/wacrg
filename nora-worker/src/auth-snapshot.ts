@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export type AuthSnapshot = Record<string,string>;
-const MAX_FILES=256, MAX_BYTES=2*1024*1024, MAX_FILE_BYTES=256*1024;
+const MAX_FILES=1024, MAX_BYTES=2*1024*1024, MAX_FILE_BYTES=256*1024;
 const SAFE_NAME=/^[A-Za-z0-9._:@-]{1,180}$/;
 const ENCRYPTED_VALUE=/^v1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/;
 
