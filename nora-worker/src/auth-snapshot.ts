@@ -11,7 +11,7 @@ export async function snapshotAuthDirectory(authDir:string):Promise<{snapshot:Au
   await mkdir(authDir,{recursive:true});
   const entries=(await readdir(authDir,{withFileTypes:true})).filter(e=>e.isFile()).sort((a,b)=>a.name.localeCompare(b.name));
   if(entries.length===0)return null;
-  if(entries.length>MAX_FILES)throw new Error('auth_snapshot_file_count_exceeded');
+  if(entries.length>MAX_FILES){console.warn('[worker] auth snapshot file count exceeded',{count:entries.length,max:MAX_FILES});throw new Error('auth_snapshot_file_count_exceeded');}
   const snapshot:AuthSnapshot={}; let bytes=0;
   for(const entry of entries){
     if(!SAFE_NAME.test(entry.name))throw new Error('auth_snapshot_unsafe_filename');
