@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 
 export type AuthSnapshot = Record<string,string>;
@@ -9,7 +10,7 @@ const ENCRYPTED_VALUE=/^v1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=
 
 export async function snapshotAuthDirectory(authDir:string):Promise<{snapshot:AuthSnapshot;checksum:string}|null>{
   await mkdir(authDir,{recursive:true});
-  const entries=(await readdir(authDir,{withFileTypes:true})).filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal').sort((a,b)=>a.name.localeCompare(b.name));
+  const entries=(await readdir(authDir,{withFileTypes:true})).filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal'&&e.name!=='.session.db.snapshot').sort((a,b)=>a.name.localeCompare(b.name));
   if(entries.length===0)return null;
   if(entries.length>MAX_FILES){console.warn('[worker] auth snapshot file count exceeded',{count:entries.length,max:MAX_FILES});throw new Error('auth_snapshot_file_count_exceeded');}
   const snapshot:AuthSnapshot={}; let bytes=0;
@@ -21,6 +22,7 @@ export async function snapshotAuthDirectory(authDir:string):Promise<{snapshot:Au
     bytes+=size; if(bytes>MAX_BYTES)throw new Error('auth_snapshot_too_large');
     snapshot[entry.name]=content;
   }
+  snapshot['.nora-auth-format']=SNAPSHOT_FORMAT;
   return {snapshot,checksum:checksum(snapshot)};
 }
 
@@ -96,3 +98,4 @@ function checksum(snapshot:AuthSnapshot):string{
   const canonical=JSON.stringify(Object.fromEntries(Object.entries(snapshot).sort(([a],[b])=>a.localeCompare(b))));
   return createHash('sha256').update(canonical).digest('hex');
 }
+\nasync function createConsistentSqliteSnapshot(authDir:string):Promise<Buffer>{\n  const sourcePath=join(authDir,'session.db');\n  const backupPath=join(authDir,'.session.db.snapshot');\n  const source=new DatabaseSync(sourcePath);\n  try{await backup(source,backupPath,{rate:100});return await readFile(backupPath);}finally{source.close();await rm(backupPath,{force:true}).catch(()=>undefined);}\n}\n
