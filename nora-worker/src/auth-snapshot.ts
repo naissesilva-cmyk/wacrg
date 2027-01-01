@@ -4,40 +4,66 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 
 export type AuthSnapshot = Record<string,string>;
-const MAX_FILES=4096, MAX_BYTES=8*1024*1024, MAX_FILE_BYTES=8*1024*1024;
+
+const SNAPSHOT_FORMAT='v2-sqlite-b64';
+const MAX_FILES=4096;
+const MAX_BYTES=8*1024*1024;
+const MAX_FILE_BYTES=8*1024*1024;
 const SAFE_NAME=/^[A-Za-z0-9._:@-]{1,180}$/;
 const ENCRYPTED_VALUE=/^v1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/;
 
 export async function snapshotAuthDirectory(authDir:string):Promise<{snapshot:AuthSnapshot;checksum:string}|null>{
   await mkdir(authDir,{recursive:true});
-  const entries=(await readdir(authDir,{withFileTypes:true})).filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal'&&e.name!=='.session.db.snapshot').sort((a,b)=>a.name.localeCompare(b.name));
+  const entries=(await readdir(authDir,{withFileTypes:true}))
+    .filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal'&&e.name!=='.session.db.snapshot'&&e.name!=='.nora-auth-format')
+    .sort((a,b)=>a.name.localeCompare(b.name));
   if(entries.length===0)return null;
-  if(entries.length>MAX_FILES){console.warn('[worker] auth snapshot file count exceeded',{count:entries.length,max:MAX_FILES});throw new Error('auth_snapshot_file_count_exceeded');}
-  const snapshot:AuthSnapshot={}; let bytes=0;
+  if(entries.length>MAX_FILES)throw new Error('auth_snapshot_file_count_exceeded');
+
+  const snapshot:AuthSnapshot={};
+  let bytes=0;
+
   for(const entry of entries){
     if(!SAFE_NAME.test(entry.name))throw new Error('auth_snapshot_unsafe_filename');
-    const content=await readFile(join(authDir,entry.name),'utf8');
+    const content=entry.name==='session.db'
+      ? `b64:${(await createConsistentSqliteSnapshot(authDir)).toString('base64')}`
+      : await readFile(join(authDir,entry.name),'utf8');
     const size=Buffer.byteLength(content,'utf8');
     if(size>MAX_FILE_BYTES)throw new Error('auth_snapshot_file_too_large');
-    bytes+=size; if(bytes>MAX_BYTES)throw new Error('auth_snapshot_too_large');
+    bytes+=size;
+    if(bytes>MAX_BYTES)throw new Error('auth_snapshot_too_large');
     snapshot[entry.name]=content;
   }
+
   snapshot['.nora-auth-format']=SNAPSHOT_FORMAT;
   return {snapshot,checksum:checksum(snapshot)};
 }
 
 export async function restoreAuthDirectory(authDir:string,snapshot:AuthSnapshot):Promise<void>{
-  const entries=Object.entries(snapshot).sort(([a],[b])=>a.localeCompare(b));
+  const entries=Object.entries(snapshot)
+    .filter(([name])=>name!=='.nora-auth-format')
+    .sort(([a],[b])=>a.localeCompare(b));
   if(entries.length===0||entries.length>MAX_FILES)throw new Error('auth_snapshot_file_count_invalid');
+
   let bytes=0;
   for(const [name,content] of entries){
     if(!SAFE_NAME.test(name)||typeof content!=='string')throw new Error('auth_snapshot_invalid_entry');
     const size=Buffer.byteLength(content,'utf8');
     if(size>MAX_FILE_BYTES)throw new Error('auth_snapshot_file_too_large');
-    bytes+=size; if(bytes>MAX_BYTES)throw new Error('auth_snapshot_too_large');
+    bytes+=size;
+    if(bytes>MAX_BYTES)throw new Error('auth_snapshot_too_large');
   }
-  await rm(authDir,{recursive:true,force:true}); await mkdir(authDir,{recursive:true});
-  for(const [name,content] of entries){if(name==='session.db'&&content.startsWith('b64:'))await writeFile(join(authDir,name),Buffer.from(content.slice(4),'base64'),{mode:0o600});else await writeFile(join(authDir,name),content,{encoding:'utf8',mode:0o600});}
+
+  await rm(authDir,{recursive:true,force:true});
+  await mkdir(authDir,{recursive:true});
+
+  for(const [name,content] of entries){
+    if(name==='session.db'&&content.startsWith('b64:')){
+      await writeFile(join(authDir,name),Buffer.from(content.slice(4),'base64'),{mode:0o600});
+    }else{
+      await writeFile(join(authDir,name),content,{encoding:'utf8',mode:0o600});
+    }
+  }
 }
 
 export function deriveAuthEncryptionKey(workerToken:string):Buffer{
@@ -76,10 +102,25 @@ export function decryptAuthSnapshot(snapshot:AuthSnapshot,key:Buffer,context:str
       decipher.setAAD(Buffer.from(`${context}:${name}`,'utf8'));
       decipher.setAuthTag(tag);
       decrypted[name]=Buffer.concat([decipher.update(ciphertext),decipher.final()]).toString('utf8');
-    }catch{throw new Error('auth_snapshot_decryption_failed');}
+    }catch{
+      throw new Error('auth_snapshot_decryption_failed');
+    }
   }
   validateSnapshot(decrypted);
   return decrypted;
+}
+
+async function createConsistentSqliteSnapshot(authDir:string):Promise<Buffer>{
+  const sourcePath=join(authDir,'session.db');
+  const backupPath=join(authDir,'.session.db.snapshot');
+  const source=new DatabaseSync(sourcePath);
+  try{
+    await backup(source,backupPath,{rate:100});
+    return await readFile(backupPath);
+  }finally{
+    source.close();
+    await rm(backupPath,{force:true}).catch(()=>undefined);
+  }
 }
 
 function validateSnapshot(snapshot:AuthSnapshot):void{
@@ -90,18 +131,12 @@ function validateSnapshot(snapshot:AuthSnapshot):void{
     if(!SAFE_NAME.test(name)||typeof content!=='string')throw new Error('auth_snapshot_invalid_entry');
     const size=Buffer.byteLength(content,'utf8');
     if(size>MAX_FILE_BYTES*2)throw new Error('auth_snapshot_file_too_large');
-    bytes+=size;if(bytes>MAX_BYTES*2)throw new Error('auth_snapshot_too_large');
+    bytes+=size;
+    if(bytes>MAX_BYTES*2)throw new Error('auth_snapshot_too_large');
   }
 }
 
 function checksum(snapshot:AuthSnapshot):string{
   const canonical=JSON.stringify(Object.fromEntries(Object.entries(snapshot).sort(([a],[b])=>a.localeCompare(b))));
   return createHash('sha256').update(canonical).digest('hex');
-}
-
-async function createConsistentSqliteSnapshot(authDir:string):Promise<Buffer>{
-  const sourcePath=join(authDir,'session.db');
-  const backupPath=join(authDir,'.session.db.snapshot');
-  const source=new DatabaseSync(sourcePath);
-  try{await backup(source,backupPath,{rate:100});return await readFile(backupPath);}finally{source.close();await rm(backupPath,{force:true}).catch(()=>undefined);}
 }
