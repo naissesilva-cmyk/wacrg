@@ -214,7 +214,7 @@ function loadConfig(){
     leaseSeconds:number('WORKER_LEASE_SECONDS',60),
     leaseRenewIntervalMs:number('WORKER_LEASE_RENEW_INTERVAL_MS',20000),
     leaseAcquireRetryMs:number('WORKER_LEASE_ACQUIRE_RETRY_MS',5000),
-    authPersistIntervalMs:number('BAILEYS_AUTH_PERSIST_INTERVAL_MS',5000)
+    authPersistIntervalMs:number('BAILEYS_AUTH_PERSIST_INTERVAL_MS',15000)
   };
 }
 
