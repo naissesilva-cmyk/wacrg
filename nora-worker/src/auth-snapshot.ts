@@ -98,4 +98,10 @@ function checksum(snapshot:AuthSnapshot):string{
   const canonical=JSON.stringify(Object.fromEntries(Object.entries(snapshot).sort(([a],[b])=>a.localeCompare(b))));
   return createHash('sha256').update(canonical).digest('hex');
 }
-\nasync function createConsistentSqliteSnapshot(authDir:string):Promise<Buffer>{\n  const sourcePath=join(authDir,'session.db');\n  const backupPath=join(authDir,'.session.db.snapshot');\n  const source=new DatabaseSync(sourcePath);\n  try{await backup(source,backupPath,{rate:100});return await readFile(backupPath);}finally{source.close();await rm(backupPath,{force:true}).catch(()=>undefined);}\n}\n
+
+async function createConsistentSqliteSnapshot(authDir:string):Promise<Buffer>{
+  const sourcePath=join(authDir,'session.db');
+  const backupPath=join(authDir,'.session.db.snapshot');
+  const source=new DatabaseSync(sourcePath);
+  try{await backup(source,backupPath,{rate:100});return await readFile(backupPath);}finally{source.close();await rm(backupPath,{force:true}).catch(()=>undefined);}
+}
