@@ -3,13 +3,13 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export type AuthSnapshot = Record<string,string>;
-const MAX_FILES=1024, MAX_BYTES=2*1024*1024, MAX_FILE_BYTES=256*1024;
+const MAX_FILES=4096, MAX_BYTES=8*1024*1024, MAX_FILE_BYTES=8*1024*1024;
 const SAFE_NAME=/^[A-Za-z0-9._:@-]{1,180}$/;
 const ENCRYPTED_VALUE=/^v1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/;
 
 export async function snapshotAuthDirectory(authDir:string):Promise<{snapshot:AuthSnapshot;checksum:string}|null>{
   await mkdir(authDir,{recursive:true});
-  const entries=(await readdir(authDir,{withFileTypes:true})).filter(e=>e.isFile()).sort((a,b)=>a.name.localeCompare(b.name));
+  const entries=(await readdir(authDir,{withFileTypes:true})).filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal').sort((a,b)=>a.name.localeCompare(b.name));
   if(entries.length===0)return null;
   if(entries.length>MAX_FILES){console.warn('[worker] auth snapshot file count exceeded',{count:entries.length,max:MAX_FILES});throw new Error('auth_snapshot_file_count_exceeded');}
   const snapshot:AuthSnapshot={}; let bytes=0;
@@ -35,7 +35,7 @@ export async function restoreAuthDirectory(authDir:string,snapshot:AuthSnapshot)
     bytes+=size; if(bytes>MAX_BYTES)throw new Error('auth_snapshot_too_large');
   }
   await rm(authDir,{recursive:true,force:true}); await mkdir(authDir,{recursive:true});
-  for(const [name,content] of entries)await writeFile(join(authDir,name),content,{encoding:'utf8',mode:0o600});
+  for(const [name,content] of entries){if(name==='session.db'&&content.startsWith('b64:'))await writeFile(join(authDir,name),Buffer.from(content.slice(4),'base64'),{mode:0o600});else await writeFile(join(authDir,name),content,{encoding:'utf8',mode:0o600});}
 }
 
 export function deriveAuthEncryptionKey(workerToken:string):Buffer{
