@@ -11,11 +11,12 @@ const MAX_BYTES=8*1024*1024;
 const MAX_FILE_BYTES=8*1024*1024;
 const SAFE_NAME=/^[A-Za-z0-9._:@-]{1,180}$/;
 const ENCRYPTED_VALUE=/^v1\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)\.([A-Za-z0-9+/=]+)$/;
+const SQLITE_BACKUP_DIR='/tmp/nora-auth-snapshots';
 
 export async function snapshotAuthDirectory(authDir:string):Promise<{snapshot:AuthSnapshot;checksum:string}|null>{
   await mkdir(authDir,{recursive:true});
   const entries=(await readdir(authDir,{withFileTypes:true}))
-    .filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal'&&e.name!=='.session.db.snapshot'&&e.name!=='.nora-auth-format')
+    .filter(e=>e.isFile()&&e.name!=='session.db-shm'&&e.name!=='session.db-wal'&&e.name!=='.nora-auth-format')
     .sort((a,b)=>a.name.localeCompare(b.name));
   if(entries.length===0)return null;
   if(entries.length>MAX_FILES)throw new Error('auth_snapshot_file_count_exceeded');
@@ -112,10 +113,11 @@ export function decryptAuthSnapshot(snapshot:AuthSnapshot,key:Buffer,context:str
 
 async function createConsistentSqliteSnapshot(authDir:string):Promise<Buffer>{
   const sourcePath=join(authDir,'session.db');
-  const backupPath=join(authDir,'.session.db.snapshot');
+  await mkdir(SQLITE_BACKUP_DIR,{recursive:true});
+  const backupPath=join(SQLITE_BACKUP_DIR,`session-${process.pid}-${Date.now()}-${randomBytes(8).toString('hex')}.db`);
   const source=new DatabaseSync(sourcePath);
   try{
-    await backup(source,backupPath,{rate:100});
+    await backup(source,backupPath,{rate:1});
     return await readFile(backupPath);
   }finally{
     source.close();
