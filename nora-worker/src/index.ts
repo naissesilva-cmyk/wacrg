@@ -95,8 +95,8 @@ async function main():Promise<void>{
       }
     }
   }finally{
-    await persistAuthSnapshot().catch(error=>console.error('[worker] auth snapshot final persist failed',error instanceof Error?error.message:'unknown_error'));
     await sender.stop();
+    await persistAuthSnapshot().catch(error=>console.error('[worker] auth snapshot final persist failed',error instanceof Error?error.message:'unknown_error'));
     await db.recordPairingState(config.tenantId,config.instanceId,'disconnected').catch(()=>undefined);
     await db.releaseLease(config.tenantId,config.instanceId).catch(error=>console.error('[worker] lease release failed',error instanceof Error?error.message:'unknown_error'));
   }
@@ -125,6 +125,7 @@ async function persistAuthIfDue():Promise<void>{
 }
 
 async function persistAuthSnapshot():Promise<void>{
+  if(!sender.isReady())return;
   const current=await snapshotAuthDirectory(config.authDir);
   if(!current||current.checksum===lastAuthChecksum)return;
   const encrypted=encryptAuthSnapshot(current.snapshot,config.authEncryptionKey,config.tenantId);
